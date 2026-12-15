@@ -1,0 +1,94 @@
+# DIAGNÓSTICO SOMENTE LEITURA - não compila nada, não altera o build.yml.
+# Salvar como .github/workflows/diagnostico.yml (arquivo NOVO) e rodar manualmente.
+name: Diagnostico TWRP ML-JI22
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      DT_URL: https://github.com/twrpdtgen/android_device_multilaser_ML-JI22-M7SQC_Plus.git
+      DT_BRANCH: 'M7SQC_Plus-user-8.1.0-OPM1.171019.026-20210311-release-keys,user/release-keys'
+      DT_DIR: twrp/device/multilaser/ML-JI22-M7SQC_Plus
+
+    steps:
+      - name: Restaurar cache existente (somente leitura, nada é salvo)
+        uses: actions/cache/restore@v4
+        with:
+          path: twrp
+          key: twrp-8.1-ML-JI22-v2
+          restore-keys: |
+            twrp-8.1-ML-JI22-
+
+      - name: Recursos do runner e tamanhos
+        run: |
+          set +e
+          df -h /
+          free -h
+          nproc
+          du -sh twrp twrp/.repo twrp/out 2>/dev/null
+
+      - name: Branches remotos do device tree
+        run: |
+          set +e
+          git ls-remote --heads "$DT_URL" | grep -i "M7SQC" || echo "Nenhum branch M7SQC listado"
+
+      - name: Arquivos do device tree
+        run: |
+          set +e
+          if [ -d "$DT_DIR/.git" ]; then
+            echo "### Usando o device tree do cache"
+            D="$DT_DIR"
+            git -C "$D" log --oneline -3
+            git -C "$D" branch -a
+          else
+            echo "### Cache sem device tree: clonando em /tmp/dt"
+            git clone --depth=1 -b "$DT_BRANCH" "$DT_URL" /tmp/dt
+            D=/tmp/dt
+          fi
+          for f in AndroidProducts.mk vendorsetup.sh omni_ML_JI22_M7SQC_Plus.mk \
+                   omni_ML-JI22-M7SQC_Plus.mk BoardConfig.mk device.mk \
+                   recovery.fstab Android.mk README.md; do
+            echo; echo "##### $f"; cat "$D/$f" 2>&1
+          done
+          echo; echo "##### diff entre os dois omni_*.mk"
+          diff "$D/omni_ML_JI22_M7SQC_Plus.mk" "$D/omni_ML-JI22-M7SQC_Plus.mk" && echo "IDENTICOS"
+          echo; echo "##### prebuilt e recovery"
+          find "$D/prebuilt" "$D/recovery" -type f -ls 2>&1
+
+      - name: Como o lunch e o roomservice resolvem o device
+        run: |
+          set +e
+          cd twrp || exit 0
+          echo "##### check_product e lunch (build/envsetup.sh)"
+          sed -n '/^function check_product/,/^}/p' build/envsetup.sh
+          sed -n '/^function lunch()/,/^}/p' build/envsetup.sh
+          echo; echo "##### roomservice.py (mensagem do erro e fetch_dependencies)"
+          grep -n "can't be found\|could not find your device\|def fetch_dependencies\|def get_from_manifest\|NO_FETCH\|sys.argv" vendor/omni/build/tools/roomservice.py
+          sed -n '285,360p' vendor/omni/build/tools/roomservice.py
+
+      - name: TARGET_DEVICE com erros visíveis
+        run: |
+          set +e
+          cd twrp || exit 0
+          export ALLOW_MISSING_DEPENDENCIES=true
+          for P in omni_ML_JI22_M7SQC_Plus omni_ML-JI22-M7SQC_Plus; do
+            echo; echo "##### $P"
+            CALLED_FROM_SETUP=true BUILD_SYSTEM=build/core \
+              TARGET_PRODUCT="$P" TARGET_BUILD_VARIANT=eng \
+              make --no-print-directory -f build/core/config.mk dumpvar-TARGET_DEVICE 2>&1 | tail -40
+          done
+
+      - name: Java do runner (antes de qualquer seleção)
+        run: |
+          set +e
+          echo "JAVA_HOME=$JAVA_HOME"
+          which java javac
+          javac -version 2>&1
+          ls /usr/lib/jvm
