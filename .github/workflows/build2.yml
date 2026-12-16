@@ -1,0 +1,106 @@
+# PROPOSTA - NÃO é o arquivo atual do repositório. Cada mudança tem evidência nos logs de diagnóstico.
+name: Build TWRP ML-JI22
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+
+    env:
+      DEVICE_DIR: twrp/device/multilaser/ML-JI22-M7SQC_Plus
+      DT_URL: https://github.com/twrpdtgen/android_device_multilaser_ML-JI22-M7SQC_Plus.git
+      DT_BRANCH: 'M7SQC_Plus-user-8.1.0-OPM1.171019.026-20210311-release-keys,user/release-keys'
+      PRODUCT: omni_ML_JI22_M7SQC_Plus
+
+    steps:
+      # (removidos: checkout, cache e roomservice - ver relatório)
+
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y \
+            git-core gnupg flex bison build-essential zip curl zlib1g-dev \
+            libc6-dev-i386 lib32ncurses5-dev x11proto-core-dev libx11-dev \
+            lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip \
+            fontconfig cpio openjdk-8-jdk
+
+      - name: Install Python 2
+        run: |
+          git clone --depth=1 https://github.com/pyenv/pyenv.git /tmp/pyenv
+          export PYENV_ROOT="/tmp/pyenv"
+          export PATH="$PYENV_ROOT/bin:$PATH"
+          eval "$(pyenv init -)"
+          pyenv install -s 2.7.18
+          pyenv global 2.7.18
+          echo "$PYENV_ROOT/shims" >> "$GITHUB_PATH"
+          python --version
+
+      - name: Install repo
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -L https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Sync TWRP 8.1 source
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+          mkdir -p twrp && cd twrp
+          repo init --depth=1 \
+            -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git \
+            -b twrp-8.1
+          repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
+
+      - name: Add device tree (com produto renomeado para identificador válido)
+        run: |
+          mkdir -p twrp/device/multilaser
+          git clone --depth=1 -b "$DT_BRANCH" "$DT_URL" "$DEVICE_DIR"
+          cd "$DEVICE_DIR"
+          # PRODUCT_NAME com hífen é inválido no build 8.1 (comprovado nos logs).
+          # Só o nome do PRODUCT muda; PRODUCT_DEVICE e a pasta continuam com hífen.
+          grep -rl "omni_ML-JI22-M7SQC_Plus" . --exclude-dir=.git \
+            | xargs sed -i 's/omni_ML-JI22-M7SQC_Plus/omni_ML_JI22_M7SQC_Plus/g'
+          mv omni_ML-JI22-M7SQC_Plus.mk omni_ML_JI22_M7SQC_Plus.mk
+          git status --short
+
+      - name: Build TWRP
+        run: |
+          # O build 8.1 exige Java 8; o padrão do runner é Java 11.
+          if [ -d /usr/lib/jvm/temurin-8-jdk-amd64 ]; then
+            export JAVA_HOME=/usr/lib/jvm/temurin-8-jdk-amd64
+          else
+            export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
+          fi
+          export PATH="$JAVA_HOME/bin:$PATH"
+          javac -version
+
+          cd twrp
+          export ALLOW_MISSING_DEPENDENCIES=true
+          source build/envsetup.sh
+          lunch "${PRODUCT}-eng"
+          mka recoveryimage
+
+      - name: Check recovery image
+        run: |
+          RECOVERY="twrp/out/target/product/ML-JI22-M7SQC_Plus/recovery.img"
+          if [ ! -f "$RECOVERY" ]; then
+            echo "ERRO: recovery.img não foi criado."
+            find twrp/out/target/product -maxdepth 3 -type f 2>/dev/null | sort
+            exit 1
+          fi
+          ls -lh "$RECOVERY"
+          file "$RECOVERY"
+
+      - name: Upload recovery.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: TWRP-ML-JI22
+          path: twrp/out/target/product/ML-JI22-M7SQC_Plus/recovery.img
+          if-no-files-found: error
