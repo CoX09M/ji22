@@ -1,5 +1,5 @@
-# DIAGNÓSTICO SOMENTE LEITURA - não compila nada, não altera o build.yml.
-# Salvar como .github/workflows/diagnostico.yml (arquivo NOVO) e rodar manualmente.
+# DIAGNÓSTICO SOMENTE LEITURA (v2) - não compila nada, não salva cache, não altera o build.yml.
+# Salvar como .github/workflows/diagnostico.yml (substitui a versão anterior) e rodar manualmente.
 name: Diagnostico TWRP ML-JI22
 
 on:
@@ -11,71 +11,88 @@ permissions:
 jobs:
   diag:
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     env:
       DT_URL: https://github.com/twrpdtgen/android_device_multilaser_ML-JI22-M7SQC_Plus.git
       DT_BRANCH: 'M7SQC_Plus-user-8.1.0-OPM1.171019.026-20210311-release-keys,user/release-keys'
       DT_DIR: twrp/device/multilaser/ML-JI22-M7SQC_Plus
 
     steps:
-      - name: Restaurar cache existente (somente leitura, nada é salvo)
-        uses: actions/cache/restore@v4
-        with:
-          path: twrp
-          key: twrp-8.1-ML-JI22-v2
-          restore-keys: |
-            twrp-8.1-ML-JI22-
-
-      - name: Recursos do runner e tamanhos
+      - name: Recursos do runner
         run: |
-          set +e
           df -h /
           free -h
           nproc
-          du -sh twrp twrp/.repo twrp/out 2>/dev/null
+          exit 0
 
       - name: Branches remotos do device tree
+        if: always()
         run: |
-          set +e
           git ls-remote --heads "$DT_URL" | grep -i "M7SQC" || echo "Nenhum branch M7SQC listado"
+          exit 0
 
-      - name: Arquivos do device tree
+      - name: Clonar device tree e imprimir arquivos
+        if: always()
         run: |
-          set +e
-          if [ -d "$DT_DIR/.git" ]; then
-            echo "### Usando o device tree do cache"
-            D="$DT_DIR"
-            git -C "$D" log --oneline -3
-            git -C "$D" branch -a
-          else
-            echo "### Cache sem device tree: clonando em /tmp/dt"
-            git clone --depth=1 -b "$DT_BRANCH" "$DT_URL" /tmp/dt
-            D=/tmp/dt
-          fi
+          git clone --depth=1 -b "$DT_BRANCH" "$DT_URL" /tmp/dt || git clone --depth=1 "$DT_URL" /tmp/dt
+          git -C /tmp/dt branch -a
+          git -C /tmp/dt log --oneline -3
           for f in AndroidProducts.mk vendorsetup.sh omni_ML_JI22_M7SQC_Plus.mk \
                    omni_ML-JI22-M7SQC_Plus.mk BoardConfig.mk device.mk \
                    recovery.fstab Android.mk README.md; do
-            echo; echo "##### $f"; cat "$D/$f" 2>&1
+            echo; echo "##### $f"; cat "/tmp/dt/$f" 2>&1
           done
           echo; echo "##### diff entre os dois omni_*.mk"
-          diff "$D/omni_ML_JI22_M7SQC_Plus.mk" "$D/omni_ML-JI22-M7SQC_Plus.mk" && echo "IDENTICOS"
+          diff /tmp/dt/omni_ML_JI22_M7SQC_Plus.mk /tmp/dt/omni_ML-JI22-M7SQC_Plus.mk && echo "IDENTICOS"
           echo; echo "##### prebuilt e recovery"
-          find "$D/prebuilt" "$D/recovery" -type f -ls 2>&1
+          find /tmp/dt/prebuilt /tmp/dt/recovery -type f -ls 2>&1
+          exit 0
+
+      - name: Python 2 (mesmo método do build.yml)
+        if: always()
+        run: |
+          git clone --depth=1 https://github.com/pyenv/pyenv.git /tmp/pyenv
+          export PYENV_ROOT=/tmp/pyenv PATH=/tmp/pyenv/bin:$PATH
+          eval "$(pyenv init -)"
+          pyenv install -s 2.7.18
+          pyenv global 2.7.18
+          echo "/tmp/pyenv/shims" >> "$GITHUB_PATH"
+          exit 0
+
+      - name: Baixar código-fonte TWRP 8.1 (cache não existe mais)
+        if: always()
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          export PATH="$HOME/bin:$PATH"
+          mkdir -p twrp && cd twrp
+          repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git -b twrp-8.1
+          repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
+          cd ..
+          mkdir -p twrp/device/multilaser
+          cp -a /tmp/dt "$DT_DIR"
+          du -sh twrp twrp/.repo
+          df -h /
+          exit 0
 
       - name: Como o lunch e o roomservice resolvem o device
+        if: always()
         run: |
-          set +e
           cd twrp || exit 0
           echo "##### check_product e lunch (build/envsetup.sh)"
           sed -n '/^function check_product/,/^}/p' build/envsetup.sh
           sed -n '/^function lunch()/,/^}/p' build/envsetup.sh
-          echo; echo "##### roomservice.py (mensagem do erro e fetch_dependencies)"
+          echo; echo "##### roomservice.py"
           grep -n "can't be found\|could not find your device\|def fetch_dependencies\|def get_from_manifest\|NO_FETCH\|sys.argv" vendor/omni/build/tools/roomservice.py
           sed -n '285,360p' vendor/omni/build/tools/roomservice.py
+          exit 0
 
       - name: TARGET_DEVICE com erros visíveis
+        if: always()
         run: |
-          set +e
           cd twrp || exit 0
           export ALLOW_MISSING_DEPENDENCIES=true
           for P in omni_ML_JI22_M7SQC_Plus omni_ML-JI22-M7SQC_Plus; do
@@ -84,11 +101,21 @@ jobs:
               TARGET_PRODUCT="$P" TARGET_BUILD_VARIANT=eng \
               make --no-print-directory -f build/core/config.mk dumpvar-TARGET_DEVICE 2>&1 | tail -40
           done
+          exit 0
 
-      - name: Java do runner (antes de qualquer seleção)
+      - name: Reproduzir o lunch com trace
+        if: always()
         run: |
-          set +e
+          cd twrp || exit 0
+          export ALLOW_MISSING_DEPENDENCIES=true ROOM_SERVICE_NO_FETCH=true
+          bash -c 'source build/envsetup.sh >/dev/null 2>&1; set -x; lunch omni_ML_JI22_M7SQC_Plus-eng' 2>&1 | tail -150
+          exit 0
+
+      - name: Java do runner (sem seleção)
+        if: always()
+        run: |
           echo "JAVA_HOME=$JAVA_HOME"
           which java javac
           javac -version 2>&1
           ls /usr/lib/jvm
+          exit 0
