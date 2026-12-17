@@ -68,6 +68,14 @@ jobs:
           grep -rl "omni_ML-JI22-M7SQC_Plus" . --exclude-dir=.git \
             | xargs sed -i 's/omni_ML-JI22-M7SQC_Plus/omni_ML_JI22_M7SQC_Plus/g'
           mv omni_ML-JI22-M7SQC_Plus.mk omni_ML_JI22_M7SQC_Plus.mk
+          # O Android.bp do gerador só tem um "soong_namespace {}" vazio, tipo de módulo
+          # que o Soong do 8.1 não conhece (erro: unrecognized module type). Sem módulos
+          # definidos nele, removê-lo é seguro; se tiver mais conteúdo, é mantido.
+          if [ -f Android.bp ] && ! grep -v "^[[:space:]]*//" Android.bp | grep -v soong_namespace | grep -q "[^[:space:]{}]"; then
+            rm -v Android.bp
+          else
+            echo "Android.bp mantido (tem outro conteúdo)"
+          fi
           git status --short
 
       - name: Build TWRP
