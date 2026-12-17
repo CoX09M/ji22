@@ -84,7 +84,22 @@ jobs:
           cd twrp
           export ALLOW_MISSING_DEPENDENCIES=true
           source build/envsetup.sh
+
+          # O lunch do OmniROM chama o roomservice.py, que não acha a pasta
+          # (procura ML_JI22_M7SQC_Plus; a pasta tem hífen) e termina com erro.
+          # Com "bash -e" isso mata o shell, embora o lunch conclua a configuração
+          # (comprovado: LUNCH_EXIT=0 sem -e). Por isso o -e é suspenso só aqui,
+          # e o resultado é validado explicitamente.
+          set +e
           lunch "${PRODUCT}-eng"
+          LUNCH_RC=$?
+          set -e
+          echo "lunch rc=${LUNCH_RC} TARGET_PRODUCT=${TARGET_PRODUCT}"
+          if [ "${LUNCH_RC}" -ne 0 ] || [ "${TARGET_PRODUCT}" != "${PRODUCT}" ]; then
+            echo "ERRO: lunch não configurou ${PRODUCT}"
+            exit 1
+          fi
+
           mka recoveryimage
 
       - name: Check recovery image
